@@ -20,7 +20,7 @@ use crate::ears::{Line, Wish};
 use crate::error::{AppError, Result};
 use crate::input::{required, text};
 use crate::jobs::Jobs;
-use crate::media::{self, Sent};
+use crate::uploads::{self, Sent};
 use crate::speech_kit::{Skill, Speech};
 use crate::voice::VOICES;
 use crate::{alerts, now_ms, sound, App};
@@ -242,7 +242,7 @@ fn check_voice(voice: &str) -> Result<()> { if VOICES.iter().any(|v| v.0 == voic
 fn checked(app: &App, user: &User, s: Scene) -> Result<Scene> {
     let s = Scene { title: text(&s.title, "Title", 200)?, text: text(&s.text, "Text", 1200)?, say: text(&s.say, "What is said", 3000)?, across: s.across.min(100), ..s };
     if !s.seconds.is_finite() || !(0.0..=60.0).contains(&s.seconds) { return Err(AppError::invalid("A scene can take 60 seconds at most")) }
-    let strange = draw::unknown(&format!("{}{}", s.title, s.text));
+    let strange = crate::letters::unknown(&format!("{}{}", s.title, s.text));
     if !strange.is_empty() { return Err(AppError::invalid(format!("These letters can't be drawn: {strange}"))) }
     if s.kind != Kind::Video { return Ok(Scene { source: 0, start: 0.0, end: 0.0, ..s }) }
     let long = see_long(app, user, s.source)?;
@@ -350,7 +350,7 @@ fn save_settings(app: &App, user: &User, id: u64, new: &NewFilm, music: Option<&
     if let Some(m) = music { sound::part(&m.path, &m.name, 8000, 0.0, 1.0).map_err(|_| AppError::invalid("This music can't be played. Use an MP3, M4A or WAV file"))?; }
     change(app, user, id, |f| {
         check_owner(f.owner, user, new.shared)?;
-        if let Some(m) = music { std::fs::rename(&m.path, music_file(app, id)).map_err(AppError::internal)?; f.music = m.name.chars().filter(|c| !c.is_control()).take(150).collect(); }
+        if let Some(m) = music { crate::fetched::rename(&m.path, &music_file(app, id)).map_err(AppError::internal)?; f.music = m.name.chars().filter(|c| !c.is_control()).take(150).collect(); }
         else if without_music { erase_file(music_file(app, id))?; f.music.clear(); }
         (f.name, f.shape, f.sharp, f.captions, f.voice, f.shared) = (name, new.shape, new.sharp, new.captions, new.voice.clone(), new.shared);
         Ok(())
@@ -414,7 +414,7 @@ fn add_long(app: &App, user: &User, sent: &Sent, language: &str, shared: bool) -
     drop(film);
     let long = app.db.write(|w| {
         let long = Long { id: w.next_id(LONGS)?, name: crate::export::stem(&file).to_owned(), file, owner: user.id, shared, added: now_ms(), language: language.to_owned(), seconds, width, height, has_sound, stage: if has_sound { Stage::Waiting } else { Stage::Done }, ..Long::default() };
-        std::fs::rename(&sent.path, long_file(app, long.id)).map_err(AppError::internal)?;
+        crate::fetched::rename(&sent.path, &long_file(app, long.id)).map_err(AppError::internal)?;
         w.put(LONGS, long.id, &long)?;
         Ok(long)
     })?;
@@ -495,7 +495,7 @@ async fn make_next(app: &App) -> Result<bool> {
         make::make(&job(&inner, one, true)?, &to, &|far| inner.apps.video.films.goes_on(id, far))
     }).await.unwrap_or_else(|_| Err("This video can't be made. Look at the long videos and photos in it".into()));
     if lane.far().remove(&id).is_none() { erase_file(rough)?; return Ok(true) }
-    if done.is_ok() { std::fs::rename(&rough, film_file(app, id)).map_err(AppError::internal)?; } else { erase_file(rough)?; }
+    if done.is_ok() { crate::fetched::rename(&rough, &film_file(app, id)).map_err(AppError::internal)?; } else { erase_file(rough)?; }
     let saved = settle(&|f| {
         f.tries = 0;
         match &done { Ok(seconds) => (f.stage, f.seconds) = (Stage::Done, *seconds), Err(problem) => (f.stage, f.problem) = (Stage::Failed, problem.clone()) }
@@ -543,7 +543,7 @@ async fn listen_next(app: &App) -> Result<bool> {
 }
 
 pub async fn run_films(app: App) {
-    media::forget_unfinished(&folder(&app));
+    uploads::forget_unfinished(&folder(&app));
     loop {
         loop { match make_next(&app).await { Ok(true) => {} Ok(false) => break, Err(e) => { eprintln!("videos: {}", e.message); break } } }
         if tokio::time::timeout(Duration::from_secs(60), app.apps.video.films.wake.notified()).await.is_err() && app.apps.video.longs.far().is_empty() { app.apps.video.speech.rest(); }

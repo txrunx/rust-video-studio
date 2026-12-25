@@ -1,26 +1,12 @@
 //! Draws the pictures of a video: backgrounds, photos, texts and subtitles.
 
 use super::film::Frame;
-use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, ScaleFont};
+use crate::letters::font;
+use ab_glyph::{point, Font, GlyphId, PxScale, ScaleFont};
 use image::RgbImage;
-use std::sync::OnceLock;
 
-/// Letters for Latin, Greek and Cyrillic languages. The licence is next to them.
-static FONTS: OnceLock<[FontRef<'static>; 2]> = OnceLock::new();
 pub type Rgb = [u8; 3];
 pub const WHITE: Rgb = [255; 3];
-
-fn font(bold: bool) -> &'static FontRef<'static> {
-    let open = |bytes: &'static [u8]| FontRef::try_from_slice(bytes).expect("the fonts are part of the program");
-    &FONTS.get_or_init(|| [open(include_bytes!("fonts/NotoSans-Regular.ttf")), open(include_bytes!("fonts/NotoSans-Bold.ttf"))])[usize::from(bold)]
-}
-
-/// Letters in this text that can't be drawn, each once.
-pub fn unknown(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars().filter(|c| !c.is_whitespace() && font(true).glyph_id(*c) == GlyphId(0)) { if !out.contains(c) { out.push(c); } }
-    out
-}
 
 fn yuv([r, g, b]: Rgb) -> [i32; 3] {
     let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
@@ -351,9 +337,6 @@ mod tests {
 
     #[test]
     fn letters_are_drawn() { assert!(text("Hello", STYLE, 200, None).points.iter().any(|p| p[3] == 255)); }
-
-    #[test]
-    fn unknown_letters_are_named() { assert_eq!(unknown("Grüße, мир, 世界 世"), "世界"); }
 
     #[test]
     fn bright_colours_become_dark_enough() { assert!(yuv(dark("#ffee00"))[0] <= 95); }

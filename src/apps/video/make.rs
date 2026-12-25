@@ -109,7 +109,7 @@ impl Job {
             if said + REST > seconds { return Err(format!("In scene {}, speaking takes {:.0} seconds, but the video part has only {:.0}. Make the text shorter or the part longer", n + 1, (said + REST).ceil(), seconds)) }
         }
         if !self.film.captions { words.clear(); }
-        let strange = draw::unknown(&words.iter().map(|w| w.text.as_str()).collect::<String>());
+        let strange = crate::letters::unknown(&words.iter().map(|w| w.text.as_str()).collect::<String>());
         if !strange.is_empty() { return Err(format!("Subtitles can't be drawn in this language yet: {}. Turn them off for this video", strange.chars().take(12).collect::<String>())) }
         let color = draw::dark(&self.color);
         let photo = (self.photo)(s.id).map(|p| draw::from_photo(&p));

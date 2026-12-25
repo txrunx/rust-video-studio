@@ -2,23 +2,15 @@
 
 use crate::ears::{Ears, Files, Listener};
 use crate::error::{AppError, Result};
+use crate::fetched::{are_here, folder, Fetch, Part};
+use crate::ui::badge;
 use crate::voice::{Mouth, Speaker, VOICES};
-use crate::ui::{badge, error_text};
 use crate::App;
 use maud::{html, Markup};
-use reqwest::StatusCode;
-use sha2::{Digest, Sha256};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skill { Listening, Speaking }
-
-/// A file with its address and fingerprint. The address names one version, so it never changes.
-pub struct Part { pub name: String, pub from: String, pub print: &'static str }
 
 const WHISPER: &str = "https://huggingface.co/onnx-community/whisper-small_timestamped/resolve/65caa70f294b46e1c33ff820aae6b16d048ab818";
 const VOICE: &str = "https://huggingface.co/robertknight/kokoro-onnx/resolve/09b93dc3dfafca047deddfe940c752178ac9fbd0/kokoro.onnx";
@@ -52,15 +44,8 @@ impl Skill {
 
 fn style(voice: &str) -> String { format!("speak-{voice}.bin") }
 
-/// A download that runs, or that went wrong.
-#[derive(Default)]
-struct Fetch { is_on: AtomicBool, bytes: AtomicU64, problem: Mutex<String> }
-
 #[derive(Default)]
 pub struct Speech { ears: RwLock<Option<Ears>>, mouth: RwLock<Option<Mouth>>, fetches: [Fetch; 2] }
-
-fn folder(app: &App) -> PathBuf { app.config.server.data_file.parent().unwrap_or(Path::new(".")).join("models") }
-fn broken(e: impl std::fmt::Display) -> AppError { AppError::new(StatusCode::BAD_GATEWAY, e.to_string()) }
 
 /// Opens something once, and gives it to everyone who asks.
 fn opened<T: Clone>(place: &RwLock<Option<T>>, open: impl FnOnce() -> std::result::Result<T, String>) -> std::result::Result<T, String> {
@@ -79,7 +64,7 @@ impl Speech {
 
     pub fn is_on(&self, app: &App, skill: Skill) -> bool {
         let is_open = match skill { Skill::Listening => self.ears.read().is_ok_and(|e| e.is_some()), Skill::Speaking => self.mouth.read().is_ok_and(|m| m.is_some()) };
-        is_open || skill.parts().iter().all(|p| folder(app).join(&p.name).exists())
+        is_open || are_here(app, &skill.parts())
     }
 
     /// Opening takes a second or two.
@@ -106,10 +91,6 @@ impl Speech {
 
     fn fetch(&self, skill: Skill) -> &Fetch { &self.fetches[skill as usize] }
 
-    /// How many megabytes are here, while a download runs.
-    pub fn fetching(&self, skill: Skill) -> Option<u64> { let f = self.fetch(skill); f.is_on.load(Ordering::Relaxed).then(|| f.bytes.load(Ordering::Relaxed) / 1_000_000) }
-    pub fn problem(&self, skill: Skill) -> String { self.fetch(skill).problem.lock().unwrap_or_else(|e| e.into_inner()).clone() }
-
     /// What is here and what can be downloaded, and whether that is happening now.
     pub fn cards(&self, app: &App, to: &str) -> (Markup, bool) {
         let skills = [
@@ -117,76 +98,23 @@ impl Speech {
             (Skill::Speaking, "Speaking", "English, with 8 voices. Made by the Kokoro project.", "speaking"),
         ];
         let cards = html! { @for (skill, title, about, name) in skills { div class="card narrow" { h2 { (title) } p class="muted" { (about) } br;
-            @if let Some(here) = self.fetching(skill) { label { "Downloading, " (here) " of " (skill.megabytes()) " MB" progress max=(skill.megabytes()) value=(here) {} } }
-            @else if self.is_on(app, skill) { p { (badge("up", "✓", "Ready")) } }
-            @else { (error_text(&self.problem(skill))) form method="post" action=(to) { button class="btn primary" name="what" value=(name) { "Download " (skill.megabytes()) " MB" } } }
+            @if self.fetch(skill).megabytes().is_none() && self.is_on(app, skill) { p { (badge("up", "✓", "Ready")) } }
+            @else { (self.fetch(skill).button(to, name, skill.megabytes())) }
         } } };
-        (cards, skills.iter().any(|s| self.fetching(s.0).is_some()))
+        (cards, skills.iter().any(|s| self.fetch(s.0).megabytes().is_some()))
     }
 
     /// Says yes once, until `get` is done.
-    pub fn may_get(&self, skill: Skill) -> bool { !self.fetch(skill).is_on.swap(true, Ordering::Relaxed) }
+    pub fn may_get(&self, skill: Skill) -> bool { self.fetch(skill).may_begin() }
 
     /// Downloads what is missing.
-    pub async fn get(&self, app: &App, skill: Skill, parts: Vec<Part>) {
-        let state = self.fetch(skill);
-        state.bytes.store(0, Ordering::Relaxed);
-        let mut problem = String::new();
-        for part in &parts {
-            if let Err(e) = self.get_one(app, skill, part).await { problem = format!("The download stopped: {}", e.message); break }
-        }
-        *state.problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
-        state.is_on.store(false, Ordering::Relaxed);
-    }
-
-    async fn get_one(&self, app: &App, skill: Skill, part: &Part) -> Result<()> {
-        let place = folder(app).join(&part.name);
-        let count = |n: u64| { self.fetch(skill).bytes.fetch_add(n, Ordering::Relaxed); };
-        if let Ok(there) = std::fs::metadata(&place) { count(there.len()); return Ok(()) }
-        std::fs::create_dir_all(folder(app)).map_err(broken)?;
-        let unfinished = folder(app).join(format!("{}.part", part.name));
-        let mut file = std::fs::File::create(&unfinished).map_err(broken)?;
-        let mut answer = app.http.get(&part.from).timeout(Duration::from_secs(3 * 3600)).send().await.and_then(reqwest::Response::error_for_status).map_err(|_| broken("the server doesn't answer. Try again later"))?;
-        let (mut print, mut size) = (Sha256::new(), 0);
-        while let Some(piece) = answer.chunk().await.map_err(|_| broken("the connection was lost. Try again, and it goes on with the next file"))? {
-            size += piece.len() as u64;
-            if size > skill.megabytes() * 1_100_000 { return Err(broken("a file is much larger than expected")) }
-            print.update(&piece);
-            file.write_all(&piece).map_err(broken)?;
-            count(piece.len() as u64);
-        }
-        drop(file);
-        let found: String = print.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if found != part.print {
-            let _ = std::fs::remove_file(&unfinished);
-            return Err(broken(format!("{} isn't the file this program was tested with. See the guide", part.name)));
-        }
-        std::fs::rename(&unfinished, &place).map_err(broken)
-    }
+    pub async fn get(&self, app: &App, skill: Skill) { self.fetch(skill).get(app, skill.parts(), skill.megabytes()).await; }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{listen, server, Server};
-
-    /// Asks a pretend website for a file that should have this fingerprint.
-    async fn fetched(print: &'static str) -> (Server, Speech) {
-        let site = listen(axum::Router::new().fallback(|| async { "abc" })).await;
-        let (s, speech) = (server().await, Speech::default());
-        speech.get(&s.app, Skill::Speaking, vec![Part { name: "a.bin".into(), from: format!("http://{site}/a.bin"), print }]).await;
-        (s, speech)
-    }
-    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-
-    #[tokio::test]
-    async fn a_fetched_file_is_kept() { let (s, _) = fetched(ABC).await; assert_eq!(std::fs::read(folder(&s.app).join("a.bin")).unwrap(), b"abc"); }
-
-    #[tokio::test]
-    async fn a_changed_file_is_refused() { let (s, speech) = fetched("00").await; assert_eq!((speech.problem(Skill::Speaking).contains("isn't the file"), folder(&s.app).join("a.bin").exists()), (true, false)); }
-
-    #[test]
-    fn only_one_download_runs() { let speech = Speech::default(); assert_eq!([speech.may_get(Skill::Speaking), speech.may_get(Skill::Speaking)], [true, false]); }
+    use crate::tests::server;
 
     #[tokio::test]
     async fn without_the_files_nothing_can_be_heard() { let s = server().await; assert!(!Speech::default().is_on(&s.app, Skill::Listening)); }

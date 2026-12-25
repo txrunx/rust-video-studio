@@ -81,7 +81,7 @@ The kinds of scenes are `title`, `points`, `number`, `quote`, `picture`, `video`
 
 ## Who made the parts
 
-- The letters are [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic), under the SIL Open Font License, which is next to them in `src/apps/video/fonts`.
+- The letters are [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic), under the SIL Open Font License, which is next to them in `src/letters`.
 - Writing down uses Whisper by OpenAI, and speaking uses Kokoro. Both may be used in a business.
 - Videos in H.264, H.265 and AAC are covered by patents in some countries. Making a few videos for yourself is rarely a problem. Ask a lawyer before you sell a large video service.
 

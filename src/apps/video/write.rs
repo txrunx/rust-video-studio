@@ -71,7 +71,7 @@ pub fn script(app: &App, user: &User, new: NewFilm, wish: &str, source: &str, co
         let done = ask(&app, &format!("{RULES}\n- {say}\n- Write in the language of the wish."), &asked, shape, &mut cost).await.and_then(|v| {
             let scenes: Vec<Scene> = v["scenes"].as_array().into_iter().flatten().take(MOST_SCENES).filter_map(|s| serde_json::from_value::<Scene>(s.clone()).ok()).filter(|s| s.kind != Kind::Video && s.title.len() < 400 && s.text.len() < 2400 && s.say.len() < 6000).collect();
             // Letters that can't be drawn, like emoji, are left out.
-            let clean = |t: String| { let strange = draw::unknown(&t); t.replace(|c| strange.contains(c), "").trim().to_owned() };
+            let clean = |t: String| { let strange = crate::letters::unknown(&t); t.replace(|c| strange.contains(c), "").trim().to_owned() };
             let scenes: Vec<Scene> = scenes.into_iter().map(|s| Scene { id: 0, title: clean(s.title), text: clean(s.text), say: if speaks { s.say } else { String::new() }, ..s }).collect();
             if scenes.is_empty() { Err("The AI wrote no scenes. Try again".into()) } else { Ok(scenes) }
         });
@@ -119,7 +119,7 @@ pub fn choose(app: &App, user: &User, id: u64, wish: &str) -> Result<JoinHandle<
             let mut out: Vec<Idea> = v["clips"].as_array().into_iter().flatten().filter_map(|c| {
                 let (first, last) = (all.get(c["first"].as_u64()? as usize)?, all.get(c["last"].as_u64()? as usize)?);
                 let title: String = c["title"].as_str()?.chars().take(120).collect();
-                let strange = draw::unknown(&title);
+                let strange = crate::letters::unknown(&title);
                 let idea = Idea { start: (first.start - 0.15).max(0.0), end: last.end + 0.25, title: title.replace(|c| strange.contains(c), "").trim().to_owned(), why: c["why"].as_str()?.chars().take(300).collect() };
                 (idea.end - idea.start >= 3.0 && idea.end - idea.start <= 180.0).then_some(idea)
             }).take(8).collect();

@@ -9,8 +9,10 @@ mod db;
 mod ears;
 mod error;
 mod export;
+mod fetched;
 mod input;
 mod jobs;
+mod letters;
 mod media;
 mod picture;
 #[cfg(test)]
@@ -18,6 +20,7 @@ mod tests;
 mod sound;
 mod speech_kit;
 mod ui;
+mod uploads;
 mod voice;
 mod web;
 

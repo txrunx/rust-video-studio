@@ -125,6 +125,8 @@ fn read(path: &Path, name: &str, want: usize, sides: usize, from: Option<f64>, m
 }
 
 /// A WAV file with one channel.
+// Only the recordings app writes sound files. The others need them in tests.
+#[allow(dead_code)]
 pub fn wav(sound: &[i16], rate: u32) -> Vec<u8> {
     let size = sound.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + size as usize);
@@ -133,36 +135,6 @@ pub fn wav(sound: &[i16], rate: u32) -> Vec<u8> {
     out.extend(rate.to_le_bytes()); out.extend((rate * 2).to_le_bytes()); out.extend(2u16.to_le_bytes()); out.extend(16u16.to_le_bytes());
     out.extend(b"data"); out.extend(size.to_le_bytes());
     out.extend(sound.iter().flat_map(|v| v.to_le_bytes()));
-    out
-}
-
-/// Speaks faster (above 1) or slower without changing how high the voice is.
-pub fn stretch(sound: &[f32], speed: f32) -> Vec<f32> {
-    const PIECE: usize = 960;
-    const HALF: usize = PIECE / 2;
-    const LOOK: usize = 300;
-    if (speed - 1.0).abs() < 0.01 || sound.len() < 4 * PIECE { return sound.to_vec() }
-    let mut out = sound[..PIECE].to_vec();
-    let mut next = HALF;
-    for n in 1.. {
-        let wanted = (n as f32 * HALF as f32 * speed) as usize;
-        if wanted + LOOK + PIECE + HALF >= sound.len() || next + HALF >= sound.len() { break }
-        // Of the places near the wanted one, the one that goes on best from what was said last.
-        let last = &sound[next..next + HALF];
-        let fits = |from: usize| {
-            let (mut same, mut size) = (0.0f32, 1e-6f32);
-            for (a, b) in last.iter().zip(&sound[from..from + HALF]).step_by(2) { same += a * b; size += b * b; }
-            same / size.sqrt()
-        };
-        let best = (wanted.saturating_sub(LOOK)..wanted + LOOK).step_by(4).max_by(|a, b| fits(*a).total_cmp(&fits(*b))).unwrap_or(wanted);
-        let start = out.len() - HALF;
-        for i in 0..HALF {
-            let share = i as f32 / HALF as f32;
-            out[start + i] = out[start + i] * (1.0 - share) + sound[best + i] * share;
-        }
-        out.extend_from_slice(&sound[best + HALF..best + PIECE]);
-        next = best + HALF;
-    }
     out
 }
 
@@ -205,9 +177,4 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    #[test]
-    fn faster_speech_is_shorter() { let n = stretch(&tone(220.0, 24_000, 4.0), 1.25).len() as f32 / 24_000.0; assert!((n - 3.2).abs() < 0.1, "{n}"); }
-
-    #[test]
-    fn faster_speech_is_not_higher() { assert!((height(&stretch(&tone(220.0, 24_000, 4.0), 1.25), 24_000) - 220.0).abs() < 4.0); }
 }

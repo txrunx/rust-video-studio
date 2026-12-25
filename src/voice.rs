@@ -95,14 +95,6 @@ pub fn sentences(text: &str) -> Vec<(String, f32)> {
     out
 }
 
-/// Replaces words by how they are said: (word, how).
-pub fn respell(text: &str, how: &[(String, String)]) -> String {
-    text.split_inclusive(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-').map(|piece| {
-        let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
-        how.iter().find(|h| h.0.to_lowercase() == word.to_lowercase()).map_or_else(|| piece.to_owned(), |h| format!("{}{}", h.1, &piece[word.len()..]))
-    }).collect()
-}
-
 pub struct Speaker { model: Model, voices: Vec<(String, Vec<f32>)>, american: Mutex<G2P>, british: Mutex<G2P> }
 
 impl Speaker {
@@ -171,9 +163,6 @@ mod tests {
 
     #[test]
     fn endless_sentences_are_cut() { assert!(sentences(&"word ".repeat(300)).iter().all(|s| s.0.len() < 400)); }
-
-    #[test]
-    fn words_can_be_said_in_another_way() { assert_eq!(respell("Ask nguyen, please", &[("Nguyen".into(), "win".into())]), "Ask win, please"); }
 
     #[test]
     fn unknown_words_are_read_by_their_letters() { assert_eq!(ByLetters.phonemize("Blorsh").unwrap(), "blˈɔɹʃ"); }

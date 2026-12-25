@@ -5,8 +5,8 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
 use std::io::Cursor;
 
-/// JPG or PNG, turned the way it was taken. Clear parts become white.
-pub fn open(bytes: &[u8]) -> Result<RgbImage, String> {
+/// JPG or PNG, turned the way it was taken.
+fn turned(bytes: &[u8]) -> Result<DynamicImage, String> {
     let bad = "This picture can't be opened";
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| bad)?;
     let mut limits = Limits::default();
@@ -16,6 +16,12 @@ pub fn open(bytes: &[u8]) -> Result<RgbImage, String> {
     let turn = decoder.orientation().map_err(|_| bad)?;
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| bad)?;
     picture.apply_orientation(turn);
+    Ok(picture)
+}
+
+/// Clear parts become white.
+pub fn open(bytes: &[u8]) -> Result<RgbImage, String> {
+    let picture = turned(bytes)?;
     if !picture.color().has_alpha() {
         return Ok(picture.into_rgb8());
     }
